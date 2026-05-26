@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>在庫管理システム</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Helvetica Neue', Arial, sans-serif; background: #f0f4f8; color: #2d3748; min-height: 100vh; }
+
+  /* ローディング */
+  #screen-loading {
+    position: fixed; inset: 0; background: #f0f4f8;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 16px; z-index: 999;
+  }
+  .spinner {
+    width: 44px; height: 44px;
+    border: 4px solid #bee3f8; border-top-color: #3182ce;
+    border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ヘッダー */
+  header {
+    background: linear-gradient(135deg, #2b6cb0, #3182ce);
+    color: white; padding: 14px 24px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+  }
+  header h1 { font-size: 1.3rem; font-weight: 700; }
+
+  .container { max-width: 1200px; margin: 0 auto; padding: 24px 20px; }
+
+  /* アラートバー */
+  #alert-bar {
+    background: #fff3cd; border: 1px solid #ffc107;
+    border-radius: 8px; padding: 12px 16px;
+    margin-bottom: 20px; display: none; font-size: 0.9rem; color: #856404;
+  }
+  #alert-bar.show { display: block; }
+
+  /* 統計 */
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px,1fr));
+    gap: 16px; margin-bottom: 24px;
+  }
+  .stat-card {
+    background: white; border-radius: 10px;
+    padding: 18px 20px; text-align: center;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  }
+  .stat-card .val { font-size: 1.9rem; font-weight: 700; color: #2b6cb0; }
+  .stat-card .lbl { font-size: 0.78rem; color: #718096; margin-top: 4px; }
+  .stat-card.alert-card .val { color: #c05621; }
+
+  /* タブ */
+  .tabs { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 2px solid #e2e8f0; }
+  .tab-btn {
+    padding: 10px 20px; border: none; background: none;
+    cursor: pointer; font-size: 0.95rem; color: #718096;
+    border-bottom: 3px solid transparent; margin-bottom: -2px;
+    border-radius: 6px 6px 0 0; transition: all 0.15s;
+  }
+  .tab-btn:hover { background: #edf2f7; color: #2d3748; }
+  .tab-btn.active { color: #2b6cb0; border-bottom-color: #2b6cb0; font-weight: 600; background: #ebf8ff; }
+
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  /* カード */
+  .card { background: white; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); overflow: hidden; }
+  .card-header {
+    padding: 16px 20px; display: flex; align-items: center;
+    justify-content: space-between; border-bottom: 1px solid #e2e8f0;
+    flex-wrap: wrap; gap: 10px;
+  }
+  .card-header h2 { font-size: 1rem; font-weight: 700; }
+
+  .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .form-group { display: flex; flex-direction: column; gap: 4px; }
+  .form-group label { font-size: 0.78rem; color: #718096; font-weight: 600; }
+  .form-group input, .form-group select {
+    border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 8px 10px; font-size: 0.9rem; outline: none;
+    transition: border-color 0.15s; min-width: 120px;
+  }
+  .form-group input:focus, .form-group select:focus { border-color: #3182ce; box-shadow: 0 0 0 3px #bee3f8; }
+
+  .btn {
+    padding: 8px 16px; border: none; border-radius: 6px;
+    cursor: pointer; font-size: 0.88rem; font-weight: 600; transition: all 0.15s;
+  }
+  .btn-primary { background: #3182ce; color: white; }
+  .btn-primary:hover { background: #2b6cb0; }
+  .btn-success { background: #38a169; color: white; }
+  .btn-success:hover { background: #276749; }
+  .btn-danger { background: #e53e3e; color: white; }
+  .btn-danger:hover { background: #c53030; }
+  .btn-outline { background: white; border: 1px solid #e2e8f0; color: #4a5568; }
+  .btn-outline:hover { background: #edf2f7; }
+  .btn-sm { padding: 5px 10px; font-size: 0.78rem; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  #search-box {
+    border: 1px solid #e2e8f0; border-radius: 6px;
+    padding: 8px 12px; font-size: 0.9rem; outline: none; width: 200px;
+    transition: border-color 0.15s;
+  }
+  #search-box:focus { border-color: #3182ce; box-shadow: 0 0 0 3px #bee3f8; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  thead { background: #f7fafc; }
+  th { padding: 12px 14px; text-align: left; font-size: 0.78rem; font-weight: 700; color: #718096; text-transform: uppercase; letter-spacing: 0.04em; }
+  td { padding: 11px 14px; border-top: 1px solid #e2e8f0; }
+  tr:hover td { background: #f7fafc; }
+
+  .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+  .badge-ok    { background: #c6f6d5; color: #276749; }
+  .badge-low   { background: #feebc8; color: #744210; }
+  .badge-out   { background: #fed7d7; color: #742a2a; }
+  .badge-in    { background: #c6f6d5; color: #276749; }
+  .badge-out-hist { background: #fed7d7; color: #742a2a; }
+
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+    display: none; align-items: center; justify-content: center; z-index: 100;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal {
+    background: white; border-radius: 12px; padding: 28px;
+    width: 420px; max-width: 95vw;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+  }
+  .modal h3 { font-size: 1.1rem; margin-bottom: 18px; font-weight: 700; }
+  .modal .form-col { display: flex; flex-direction: column; gap: 14px; }
+  .modal .form-col .form-group input,
+  .modal .form-col .form-group select { width: 100%; }
+  .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+
+  .empty { text-align: center; padding: 40px; color: #a0aec0; }
+  .empty .icon { font-size: 2.5rem; }
+  .empty p { margin-top: 10px; font-size: 0.9rem; }
+
+  /* トースト */
+  #toast {
+    position: fixed; bottom: 24px; right: 24px;
+    background: #2d3748; color: white;
+    padding: 12px 20px; border-radius: 8px;
+    font-size: 0.88rem; font-weight: 600;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+    transform: translateY(80px); opacity: 0;
+    transition: all 0.3s; z-index: 200;
+  }
+  #toast.show { transform: translateY(0); opacity: 1; }
+  #toast.error { background: #e53e3e; }
+
+  @media (max-width: 640px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .card-header { flex-direction: column; align-items: flex-start; }
+    #search-box { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ローディング -->
+<div id="screen-loading">
+  <div class="spinner"></div>
+  <p style="color:#718096;font-size:0.9rem;">読み込み中...</p>
+</div>
+
+<!-- メインアプリ -->
+<div id="screen-app" style="display:none">
+  <header>
+    <span style="font-size:1.5rem">📦</span>
+    <h1>在庫管理システム</h1>
+  </header>
+
+  <div class="container">
+
+    <div id="alert-bar"></div>
+
+    <div class="stats">
+      <div class="stat-card">
+        <div class="val" id="stat-total">0</div>
+        <div class="lbl">登録商品数</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="stat-value">¥0</div>
+        <div class="lbl">総在庫金額</div>
+      </div>
+      <div class="stat-card alert-card">
+        <div class="val" id="stat-low">0</div>
+        <div class="lbl">⚠ 在庫少・切れ</div>
+      </div>
+      <div class="stat-card">
+        <div class="val" id="stat-hist">0</div>
+        <div class="lbl">取引履歴件数</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('inventory', this)">🗂 在庫一覧</button>
+      <button class="tab-btn" onclick="switchTab('history', this)">📋 入出庫履歴</button>
+    </div>
+
+    <!-- 在庫一覧 -->
+    <div id="panel-inventory" class="panel active">
+      <div class="card">
+        <div class="card-header">
+          <h2>商品一覧</h2>
+          <div class="form-row">
+            <input id="search-box" type="text" placeholder="🔍 商品名で検索..." oninput="renderInventory()">
+            <button class="btn btn-primary" onclick="openAddModal()">＋ 商品を追加</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>商品名</th>
+                <th>カテゴリ</th>
+                <th>在庫数</th>
+                <th>単価</th>
+                <th>在庫金額</th>
+                <th>最低在庫数</th>
+                <th>状態</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="inv-body"></tbody>
+          </table>
+          <div id="inv-empty" class="empty" style="display:none">
+            <div class="icon">📦</div>
+            <p>商品が登録されていません。「＋ 商品を追加」から登録してください。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 入出庫履歴 -->
+    <div id="panel-history" class="panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>入出庫履歴</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>日時</th>
+                <th>商品名</th>
+                <th>種別</th>
+                <th>数量</th>
+                <th>備考</th>
+                <th>操作後在庫</th>
+              </tr>
+            </thead>
+            <tbody id="hist-body"></tbody>
+          </table>
+          <div id="hist-empty" class="empty" style="display:none">
+            <div class="icon">📋</div>
+            <p>まだ入出庫の記録がありません。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- トースト -->
+<div id="toast"></div>
+
+<!-- 商品追加モーダル -->
+<div class="modal-overlay" id="modal-add">
+  <div class="modal">
+    <h3>📦 商品を追加</h3>
+    <div class="form-col">
+      <div class="form-group"><label>商品名 *</label><input id="add-name" type="text" placeholder="例: ボールペン（黒）"></div>
+      <div class="form-group"><label>カテゴリ</label><input id="add-cat" type="text" placeholder="例: 文具・電子機器など"></div>
+      <div class="form-group"><label>初期在庫数</label><input id="add-qty" type="number" min="0" value="0"></div>
+      <div class="form-group"><label>単価（円）</label><input id="add-price" type="number" min="0" value="0"></div>
+      <div class="form-group"><label>最低在庫数（アラート基準）</label><input id="add-min" type="number" min="0" value="5"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-add')">キャンセル</button>
+      <button class="btn btn-primary" id="add-submit-btn" onclick="addProduct()">追加する</button>
+    </div>
+  </div>
+</div>
+
+<!-- 入出庫モーダル -->
+<div class="modal-overlay" id="modal-stock">
+  <div class="modal">
+    <h3>🔄 入庫 / 出庫</h3>
+    <div class="form-col">
+      <div class="form-group"><label>商品名</label><input id="stock-name" type="text" readonly style="background:#f7fafc;"></div>
+      <div class="form-group"><label>現在の在庫数</label><input id="stock-current" type="text" readonly style="background:#f7fafc;"></div>
+      <div class="form-group">
+        <label>種別</label>
+        <select id="stock-type"><option value="in">入庫</option><option value="out">出庫</option></select>
+      </div>
+      <div class="form-group"><label>数量 *</label><input id="stock-qty" type="number" min="1" value="1"></div>
+      <div class="form-group"><label>備考</label><input id="stock-note" type="text" placeholder="任意メモ"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-stock')">キャンセル</button>
+      <button class="btn btn-success" id="stock-submit-btn" onclick="submitStock()">確定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 編集モーダル -->
+<div class="modal-overlay" id="modal-edit">
+  <div class="modal">
+    <h3>✏️ 商品を編集</h3>
+    <input type="hidden" id="edit-id">
+    <div class="form-col">
+      <div class="form-group"><label>商品名 *</label><input id="edit-name" type="text"></div>
+      <div class="form-group"><label>カテゴリ</label><input id="edit-cat" type="text"></div>
+      <div class="form-group"><label>単価（円）</label><input id="edit-price" type="number" min="0"></div>
+      <div class="form-group"><label>最低在庫数（アラート基準）</label><input id="edit-min" type="number" min="0"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modal-edit')">キャンセル</button>
+      <button class="btn btn-primary" id="edit-submit-btn" onclick="saveEdit()">保存する</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL = 'https://aphkigtqwxbluomcnkwk.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_gKSx-IzD8h00vzvc0TmqSg_2yBhwPuq';
+const { createClient } = supabase;
+const db = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let products = [];
+let stockTargetId = null;
+
+// ─── 初期化 ──────────────────────────────────────────
+async function init() {
+  await loadInventory();
+  await loadHistoryCount();
+  document.getElementById('screen-loading').style.display = 'none';
+  document.getElementById('screen-app').style.display = 'block';
+}
+
+// ─── データ取得 ──────────────────────────────────────
+async function loadInventory() {
+  const { data, error } = await db.from('products').select('*').order('name');
+  if (error) { showToast('データ取得エラー: ' + error.message, true); return; }
+  products = data || [];
+  renderInventory();
+}
+
+async function loadHistoryCount() {
+  const { count } = await db.from('stock_history').select('*', { count: 'exact', head: true });
+  document.getElementById('stat-hist').textContent = count || 0;
+}
+
+// ─── 在庫一覧レンダリング ────────────────────────────
+function renderInventory() {
+  const q = (document.getElementById('search-box').value || '').trim().toLowerCase();
+  const filtered = products.filter(p =>
+    p.name.toLowerCase().includes(q) || (p.category||'').toLowerCase().includes(q)
+  );
+  const body = document.getElementById('inv-body');
+  body.innerHTML = '';
+  document.getElementById('inv-empty').style.display = filtered.length === 0 ? '' : 'none';
+
+  filtered.forEach(p => {
+    const status = p.quantity === 0
+      ? '<span class="badge badge-out">在庫切れ</span>'
+      : p.quantity <= p.min_quantity
+        ? '<span class="badge badge-low">在庫少</span>'
+        : '<span class="badge badge-ok">正常</span>';
+    const row = document.createElement('tr');
+    row.innerHTML = `
+      <td><strong>${esc(p.name)}</strong></td>
+      <td>${esc(p.category||'—')}</td>
+      <td><strong>${p.quantity.toLocaleString()}</strong></td>
+      <td>¥${p.price.toLocaleString()}</td>
+      <td>¥${(p.quantity * p.price).toLocaleString()}</td>
+      <td>${p.min_quantity}</td>
+      <td>${status}</td>
+      <td>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-success btn-sm" onclick="openStockModal('${p.id}')">入出庫</button>
+          <button class="btn btn-outline btn-sm" onclick="openEditModal('${p.id}')">編集</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteProduct('${p.id}')">削除</button>
+        </div>
+      </td>`;
+    body.appendChild(row);
+  });
+  updateStats();
+  updateAlerts();
+}
+
+// ─── 履歴レンダリング ────────────────────────────────
+async function renderHistory() {
+  const body = document.getElementById('hist-body');
+  body.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;color:#718096">読み込み中...</td></tr>';
+  const { data, error } = await db.from('stock_history').select('*').order('created_at', { ascending: false }).limit(200);
+  if (error) { showToast('履歴取得エラー', true); return; }
+  body.innerHTML = '';
+  document.getElementById('hist-empty').style.display = (!data || data.length === 0) ? '' : 'none';
+  (data || []).forEach(h => {
+    const row = document.createElement('tr');
+    const dt = new Date(h.created_at);
+    const timeStr = dt.toLocaleDateString('ja-JP') + ' ' + dt.toLocaleTimeString('ja-JP', {hour:'2-digit', minute:'2-digit'});
+    row.innerHTML = `
+      <td style="white-space:nowrap;font-size:0.82rem;color:#718096">${timeStr}</td>
+      <td>${esc(h.product_name)}</td>
+      <td>${h.type==='in'
+        ? '<span class="badge badge-in">入庫</span>'
+        : '<span class="badge badge-out-hist">出庫</span>'}</td>
+      <td>${h.type==='in'?'+':'−'}${h.quantity}</td>
+      <td>${esc(h.note||'—')}</td>
+      <td>${h.after_qty}</td>`;
+    body.appendChild(row);
+  });
+}
+
+// ─── 統計・アラート ──────────────────────────────────
+function updateStats() {
+  document.getElementById('stat-total').textContent = products.length;
+  const totalVal = products.reduce((s,p) => s + p.quantity * p.price, 0);
+  document.getElementById('stat-value').textContent = '¥' + totalVal.toLocaleString();
+  const lowCount = products.filter(p => p.quantity <= p.min_quantity).length;
+  document.getElementById('stat-low').textContent = lowCount;
+}
+
+function updateAlerts() {
+  const lows    = products.filter(p => p.quantity === 0);
+  const almosts = products.filter(p => p.quantity > 0 && p.quantity <= p.min_quantity);
+  const bar = document.getElementById('alert-bar');
+  let msg = '';
+  if (lows.length)    msg += `<strong>⛔ 在庫切れ:</strong> ${lows.map(p=>esc(p.name)).join('、')}　`;
+  if (almosts.length) msg += `<strong>⚠ 在庫少:</strong> ${almosts.map(p=>esc(p.name)).join('、')}`;
+  if (msg) { bar.innerHTML = msg; bar.classList.add('show'); }
+  else     { bar.classList.remove('show'); }
+}
+
+// ─── タブ切替 ────────────────────────────────────────
+function switchTab(tab, btn) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('panel-' + tab).classList.add('active');
+  if (tab === 'history') renderHistory();
+}
+
+// ─── 商品追加 ────────────────────────────────────────
+function openAddModal() {
+  ['add-name','add-cat'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('add-qty').value   = 0;
+  document.getElementById('add-price').value = 0;
+  document.getElementById('add-min').value   = 5;
+  openModal('modal-add');
+}
+async function addProduct() {
+  const name     = document.getElementById('add-name').value.trim();
+  const category = document.getElementById('add-cat').value.trim();
+  const quantity = parseInt(document.getElementById('add-qty').value)   || 0;
+  const price    = parseInt(document.getElementById('add-price').value) || 0;
+  const min_quantity = parseInt(document.getElementById('add-min').value) || 0;
+  if (!name) { alert('商品名を入力してください'); return; }
+
+  const btn = document.getElementById('add-submit-btn');
+  btn.disabled = true; btn.textContent = '追加中...';
+
+  const { data, error } = await db.from('products').insert({
+    name, category, quantity, price, min_quantity,
+    updated_at: new Date().toISOString()
+  }).select().single();
+
+  btn.disabled = false; btn.textContent = '追加する';
+
+  if (error) {
+    if (error.code === '23505') alert('同じ商品名がすでに存在します');
+    else showToast('追加エラー: ' + error.message, true);
+    return;
+  }
+  if (quantity > 0) {
+    await db.from('stock_history').insert({
+      product_name: name, type: 'in', quantity,
+      note: '初期在庫', after_qty: quantity
+    });
+  }
+  closeModal('modal-add');
+  showToast(`「${name}」を追加しました`);
+  await loadInventory();
+  await loadHistoryCount();
+}
+
+// ─── 入出庫 ──────────────────────────────────────────
+function openStockModal(id) {
+  const p = products.find(x => x.id === id);
+  if (!p) return;
+  stockTargetId = id;
+  document.getElementById('stock-name').value    = p.name;
+  document.getElementById('stock-current').value = p.quantity + ' 個';
+  document.getElementById('stock-qty').value     = 1;
+  document.getElementById('stock-note').value    = '';
+  document.getElementById('stock-type').value    = 'in';
+  openModal('modal-stock');
+}
+async function submitStock() {
+  const p = products.find(x => x.id === stockTargetId);
+  if (!p) return;
+  const type = document.getElementById('stock-type').value;
+  const qty  = parseInt(document.getElementById('stock-qty').value);
+  const note = document.getElementById('stock-note').value.trim();
+  if (!qty || qty < 1) { alert('数量は1以上を入力してください'); return; }
+  if (type === 'out' && qty > p.quantity) {
+    alert(`出庫数が在庫数（${p.quantity}）を超えています`); return;
+  }
+  const newQty = type === 'in' ? p.quantity + qty : p.quantity - qty;
+
+  const btn = document.getElementById('stock-submit-btn');
+  btn.disabled = true; btn.textContent = '処理中...';
+
+  const { error: updErr } = await db.from('products').update({
+    quantity: newQty, updated_at: new Date().toISOString()
+  }).eq('id', stockTargetId);
+
+  if (updErr) { showToast('更新エラー: ' + updErr.message, true); btn.disabled = false; btn.textContent = '確定'; return; }
+
+  await db.from('stock_history').insert({
+    product_name: p.name, type, quantity: qty, note, after_qty: newQty
+  });
+
+  btn.disabled = false; btn.textContent = '確定';
+  closeModal('modal-stock');
+  showToast(`${type === 'in' ? '入庫' : '出庫'}を記録しました`);
+  await loadInventory();
+  await loadHistoryCount();
+}
+
+// ─── 編集 ────────────────────────────────────────────
+function openEditModal(id) {
+  const p = products.find(x => x.id === id);
+  if (!p) return;
+  document.getElementById('edit-id').value    = id;
+  document.getElementById('edit-name').value  = p.name;
+  document.getElementById('edit-cat').value   = p.category || '';
+  document.getElementById('edit-price').value = p.price;
+  document.getElementById('edit-min').value   = p.min_quantity;
+  openModal('modal-edit');
+}
+async function saveEdit() {
+  const id   = document.getElementById('edit-id').value;
+  const name = document.getElementById('edit-name').value.trim();
+  if (!name) { alert('商品名を入力してください'); return; }
+
+  const btn = document.getElementById('edit-submit-btn');
+  btn.disabled = true; btn.textContent = '保存中...';
+
+  const { error } = await db.from('products').update({
+    name,
+    category: document.getElementById('edit-cat').value.trim(),
+    price:    parseInt(document.getElementById('edit-price').value) || 0,
+    min_quantity: parseInt(document.getElementById('edit-min').value) || 0,
+    updated_at: new Date().toISOString()
+  }).eq('id', id);
+
+  btn.disabled = false; btn.textContent = '保存する';
+
+  if (error) {
+    if (error.code === '23505') alert('同じ商品名がすでに存在します');
+    else showToast('更新エラー: ' + error.message, true);
+    return;
+  }
+  closeModal('modal-edit');
+  showToast('商品情報を更新しました');
+  await loadInventory();
+}
+
+// ─── 削除 ────────────────────────────────────────────
+async function deleteProduct(id) {
+  const p = products.find(x => x.id === id);
+  if (!p) return;
+  if (!confirm(`「${p.name}」を削除しますか？\nこの操作は取り消せません。`)) return;
+  const { error } = await db.from('products').delete().eq('id', id);
+  if (error) { showToast('削除エラー: ' + error.message, true); return; }
+  showToast(`「${p.name}」を削除しました`);
+  await loadInventory();
+}
+
+// ─── ユーティリティ ──────────────────────────────────
+function openModal(id)  { document.getElementById(id).classList.add('show'); }
+function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+let toastTimer = null;
+function showToast(msg, isError = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'show' + (isError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = ''; }, 3000);
+}
+
+document.querySelectorAll('.modal-overlay').forEach(el => {
+  el.addEventListener('click', e => { if (e.target === el) el.classList.remove('show'); });
+});
+
+init();
+</script>
+</body>
+</html>
